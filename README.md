@@ -79,11 +79,9 @@ You need to generate OAuth credentials to allow the agent to read your emails.
     *   Click **Create**.
     *   Copy the **Client ID** and **Client Secret** into your `.env` file.
 5.  **Get Refresh Token**:
-    *   Currently, the easiest way is to use a helper script or the Google OAuth playground.
-    *   **Quick Tip**: You can use [Google OAuth Playground](https://developers.google.com/oauthplayground/).
-        *   Select "Gmail API v1" > `https://www.googleapis.com/auth/gmail.modify`.
-        *   Click "Authorize APIs".
-    *   **Quick Tip**: You can use [Google OAuth Playground](        *   Copy the **Refresh Token** into your `.env`.
+    *   Run `python generate_token.py` (uses `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET` from `.env`).
+    *   Sign in with the Gmail account that receives Meet invites, then copy the printed refresh token into `.env` as `GMAIL_REFRESH_TOKEN` and into the GitHub secret of the same name.
+    *   If Actions logs show `invalid_grant` / “Token has been expired or revoked”, renew the same way. The agent also sends a **light** (non-emergency) Pushover ops alert at most once per 24 hours when Gmail OAuth fails.
 
 ### Part B: Telegram CallMeBot Setup
 1.  Open Telegram and search for **@CallMeBot_txtmsg_bot** (or similar based on current CallMeBot docs).
@@ -193,7 +191,7 @@ slack-alert-agent/
 │   ├── config/       # Config loader
 │   ├── mail/         # Gmail client implementation
 │   ├── notifier/     # Notification logic
-│   ├── state/        # Deduplication state (unused)
+│   ├── state/        # State + ops alert cooldown (e.g. Gmail auth ≤1×/day)
 │   ├── time/         # Time window logic
 │   └── main.py       # Entry point
 ├── config.yaml       # User settings
