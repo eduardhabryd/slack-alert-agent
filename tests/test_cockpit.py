@@ -151,6 +151,35 @@ class TestNotificationManager(unittest.TestCase):
                     self.assertEqual(manager.notify("x"), delivered)
 
 
+class TestTestAlert(unittest.TestCase):
+    def send(self, tmp, enabled=True, delivered=True):
+        path = os.path.join(tmp, "state.json")
+        config = AppConfig()
+        config.notifications.pushover.enabled = enabled
+        cockpit = MagicMock(ping_id=7)
+        with patch.object(
+            agent_main, "StateStore", side_effect=lambda: StateStore(path)
+        ), patch(
+            "agent.notifier.pushover.PushoverNotifier.notify", return_value=delivered
+        ) as notify:
+            agent_main._send_test_alert(cockpit, config)
+        return notify, cockpit.finish_ping.call_args.args[0]
+
+    def test_sent_once_even_if_the_report_got_lost(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            notify, ok = self.send(tmp)
+            self.assertTrue(ok)
+            self.assertEqual(notify.call_args.kwargs["priority"], 1)
+            notify, ok = self.send(tmp)
+            self.assertTrue(ok)
+            notify.assert_not_called()
+
+    def test_failure_is_reported(self):
+        for case in ({"enabled": False}, {"delivered": False}):
+            with tempfile.TemporaryDirectory() as tmp:
+                self.assertFalse(self.send(tmp, **case)[1])
+
+
 class TestVacation(unittest.TestCase):
     def test_both_dates_included_in_agent_timezone(self):
         vacation = VacationConfig(start="2027-01-05", end="2027-01-06")
@@ -204,7 +233,7 @@ class TestMain(unittest.TestCase):
         self.assertEqual(report.message, "on vacation until 2027-01-06")
 
     def run_main(self, paused, in_hours=True):
-        cockpit = MagicMock(problem=None)
+        cockpit = MagicMock(problem=None, ping_id=None)
         cockpit.sync.return_value = (AppConfig(), paused)
         with patch.object(agent_main, "load_config", return_value=AppConfig()), (
             patch.object(agent_main.CockpitClient, "from_env", return_value=cockpit)

@@ -189,6 +189,7 @@ With the GitHub secrets `COCKPIT_URL` and `COCKPIT_API_TOKEN` (this worker's own
 
 *   Settings from the cockpit win over `config.yaml` and `WORKING_HOURS_*`.
 *   If the cockpit is unreachable, the agent runs with its own settings, so a pause does not hold while the cockpit is down. Vacation dates are remembered from the last successful sync and do hold.
+*   "Send test alert" in the cockpit makes the next run send one Pushover message, even outside working hours, on vacation or paused.
 *   Only counts and status phrases are sent, never message or meeting text.
 
 ---
