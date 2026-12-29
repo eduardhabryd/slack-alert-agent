@@ -2,7 +2,7 @@ import json
 import os
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List, Set
+from typing import Dict, List, Optional, Set
 
 logger = logging.getLogger(__name__)
 
@@ -14,6 +14,7 @@ class StateStore:
         self.file_path = file_path
         self.processed_ids: Set[str] = set()
         self.ops_alerts: Dict[str, str] = {}
+        self.vacation: Optional[Dict[str, str]] = None
         self.load()
 
     def load(self):
@@ -26,6 +27,7 @@ class StateStore:
             with open(self.file_path, "r") as f:
                 data = json.load(f)
                 self.processed_ids = set(data.get("processed_ids", []))
+                self.vacation = data.get("vacation")
                 raw_ops = data.get("ops_alerts", {})
                 if isinstance(raw_ops, dict):
                     self.ops_alerts = dict(raw_ops)
@@ -45,6 +47,7 @@ class StateStore:
             data = {
                 "processed_ids": list(self.processed_ids),
                 "ops_alerts": self.ops_alerts,
+                "vacation": self.vacation,
             }
             with open(self.file_path, "w") as f:
                 json.dump(data, f, indent=2)

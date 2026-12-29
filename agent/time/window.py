@@ -1,11 +1,24 @@
 from datetime import datetime
+from typing import Optional
+
 import pytz
-from agent.config.schema import TimeWindowConfig
+from agent.config.schema import TimeWindowConfig, VacationConfig
 import logging
 
 logger = logging.getLogger(__name__)
 
 class TimeWindow:
+    @staticmethod
+    def is_vacation(vacation: Optional[VacationConfig], timezone: str) -> bool:
+        """Check if today, in the given timezone, is a vacation day."""
+        if vacation is None:
+            return False
+        try:
+            today = datetime.now(pytz.timezone(timezone)).date()
+        except pytz.UnknownTimeZoneError:
+            return False  # is_working_hours reports and blocks this case
+        return vacation.start <= today <= vacation.end
+
     @staticmethod
     def is_working_hours(config: TimeWindowConfig) -> bool:
         """

@@ -5,7 +5,9 @@ import os
 # Add project root to sys.path to allow running directly
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from agent.cockpit.client import CockpitClient, RunReport
 from agent.config.loader import load_config
+from agent.config.schema import AppConfig, VacationConfig
 from agent.time.window import TimeWindow
 from agent.mail.gmail_client import GmailAuthError, GmailClient
 from agent.mail.filters import MeetFilter
@@ -62,9 +64,64 @@ def main():
     setup_logging(config.logging)
     logger.info("Agent starting...")
 
-    # 3. Check Time Window
+    # 3. Take remote settings from the cockpit, if one is configured
+    cockpit = CockpitClient.from_env()
+    paused = False
+    if cockpit:
+        config, paused = cockpit.sync(config)
+        _remember_vacation(cockpit, config)
+
+    report = RunReport()
+    try:
+        if paused:
+            logger.info("Paused from the cockpit. Exiting.")
+            report.message = "paused"
+            return
+        _run(config, report)
+    finally:
+        if cockpit:
+            _send_problem_events(cockpit, report)
+            cockpit.report(config, paused, report)
+
+
+def _remember_vacation(cockpit: CockpitClient, config: AppConfig) -> None:
+    """Keep the vacation dates, so a cockpit outage does not ring on vacation."""
+    try:
+        state = StateStore()
+        if cockpit.synced:
+            current = config.vacation
+            dates = current.model_dump(mode="json") if current else None
+            if dates != state.vacation:
+                state.vacation = dates
+                state.save()
+        elif state.vacation:
+            config.vacation = VacationConfig(**state.vacation)
+    except Exception as e:
+        logger.warning(f"Could not restore vacation dates ({type(e).__name__}).")
+
+
+def _send_problem_events(cockpit: CockpitClient, report: RunReport) -> None:
+    """Log each problem in the cockpit at most once per 24h."""
+    if not report.problems:
+        return
+    state = StateStore()
+    for problem in report.problems:
+        key = f"cockpit_event:{problem}"
+        if state.should_send_ops_alert(key) and cockpit.send_event(problem):
+            state.mark_ops_alert_sent(key)
+
+
+def _run(config: AppConfig, report: RunReport) -> None:
+    if TimeWindow.is_vacation(config.vacation, config.working_hours.timezone):
+        # No dates here: Actions logs of a public repo are public.
+        logger.info("On vacation. Exiting.")
+        report.message = f"on vacation until {config.vacation.end}"
+        return
+
+    # Check Time Window
     if not TimeWindow.is_working_hours(config.working_hours):
         logger.info("Outside working hours. Exiting.")
+        report.message = "outside working hours"
         sys.exit(0)
 
     # 4. Initialize Components
@@ -90,6 +147,7 @@ def main():
                 result = slack_client.get_unread_count()
                 unread_count = result["unread_count"]
                 logger.info(f"Unread Slack messages: {unread_count}")
+                report.metrics["unread_slack"] = unread_count
 
                 if unread_count > 0:
                     messages_to_notify.append(
@@ -97,9 +155,11 @@ def main():
                     )
             except PermissionError:
                 logger.critical("Slack session token expired!")
+                report.problems.append("Slack session token expired")
                 messages_to_notify.append("CRITICAL: Slack session token expired.")
             except Exception as e:
                 logger.error(f"Slack check failed: {e}")
+                report.problems.append("Slack check failed")
 
         # --- 4b. Google Meet Check ---
         if config.meet and config.meet.enabled:
@@ -115,6 +175,7 @@ def main():
                     sender_filter=config.meet.sender, only_unread=False
                 )
                 meet_notifications = meet_filter.filter_and_parse(emails)
+                report.metrics["meet_events"] = len(meet_notifications)
 
                 if meet_notifications:
                     count = len(meet_notifications)
@@ -127,9 +188,11 @@ def main():
                     logger.info("No Meet notifications found.")
             except GmailAuthError as e:
                 logger.error(f"Meet check failed (Gmail auth): {e}")
+                report.problems.append("Gmail sign-in expired")
                 _send_gmail_auth_ops_alert(notifier_manager, state)
             except Exception as e:
                 logger.error(f"Meet check failed: {e}")
+                report.problems.append("Meet check failed")
 
         # --- 5. Notify ---
         if messages_to_notify:
@@ -147,17 +210,21 @@ def main():
 
             if notifier_manager.notify(full_message):
                 logger.info("Notifications sent successfully.")
+                report.message = "alert sent"
             else:
                 logger.error("Failed to notify.")
+                report.problems.append("Alert could not be delivered")
                 sys.exit(1)
         else:
             logger.info("No alerts needed.")
+            report.message = "nothing new"
 
         # Persist state so Actions cache always has a state.json to save
         state.save()
 
     except Exception as e:
         logger.exception(f"Unexpected error: {e}")
+        report.problems.append("Agent crashed, see the run log")
         # Attempt to send a critical alert via Pushover if possible
         try:
             # We need to initialize notifier just for this if not already done,

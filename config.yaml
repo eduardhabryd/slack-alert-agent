@@ -12,6 +12,11 @@ working_hours:
   # Days to run (0=Monday, 6=Sunday). Defaults to Mon-Fri if omitted.
   days: [0, 1, 2, 3, 4]
 
+# Days without any alerts, both dates included. Can also be set from the cockpit.
+# vacation:
+#   start: 2027-01-05
+#   end: 2027-01-12
+
 slack:
   workspace_url: ${SLACK_WORKSPACE_URL} # Loaded from env
   token: ${SLACK_TOKEN}
