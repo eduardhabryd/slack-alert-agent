@@ -22,7 +22,12 @@ class NotificationManager:
         Returns True if at least one notification was successful (or the strategy was satisfied).
         """
         strategy = self.config.strategy
-        ordered_notifiers = [n for n in strategy.order if n in self.notifiers]
+        # A disabled notifier returns True, which would hide a failed real one.
+        ordered_notifiers = [
+            n
+            for n in strategy.order
+            if n in self.notifiers and self.notifiers[n].config.enabled
+        ]
         
         if not ordered_notifiers:
             logger.warning("No valid notifiers found in strategy order.")

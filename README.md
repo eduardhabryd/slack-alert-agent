@@ -183,12 +183,23 @@ Once `.env` is filled:
 
 ---
 
+## 🎛️ Remote control (optional)
+
+With the GitHub secrets `COCKPIT_URL` and `COCKPIT_API_TOKEN` (this worker's own token) set, every run takes its settings from automation-cockpit and reports its status there: pause, vacation dates, working hours and days, Meet check, Pushover priority and sound.
+
+*   Settings from the cockpit win over `config.yaml` and `WORKING_HOURS_*`.
+*   If the cockpit is unreachable, the agent runs with its own settings, so a pause does not hold while the cockpit is down. Vacation dates are remembered from the last successful sync and do hold.
+*   Only counts and status phrases are sent, never message or meeting text.
+
+---
+
 ## 🏗️ Architecture
 
 ```text
 slack-alert-agent/
 ├── agent/
-│   ├── config/       # Config loader
+│   ├── cockpit/      # Optional link to automation-cockpit
+│   ├── config/       # Config loader and remote overrides
 │   ├── mail/         # Gmail client implementation
 │   ├── notifier/     # Notification logic
 │   ├── state/        # State + ops alert cooldown (e.g. Gmail auth ≤1×/day)

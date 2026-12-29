@@ -62,6 +62,7 @@ class MeetFilter:
                 status=status
             )
             notifications.append(notification)
-            logger.info(f"Identified Meet notification: {notification.title}")
+            # No title: Actions logs of a public repo are public.
+            logger.info("Identified Meet notification (%s).", status)
 
         return notifications

@@ -1,3 +1,4 @@
+from datetime import date
 from typing import List, Optional
 from pydantic import BaseModel, Field
 
@@ -8,6 +9,11 @@ class TimeWindowConfig(BaseModel):
     start: str = "09:00"
     end: str = "17:00"
     days: List[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4])  # 0=Mon, 6=Sun
+
+class VacationConfig(BaseModel):
+    """Days without any alerts. Both dates are included."""
+    start: date
+    end: date
 
 class EmailConfig(BaseModel):
     """Configuration for email provider."""
@@ -66,6 +72,7 @@ class MeetConfig(BaseModel):
 class AppConfig(BaseModel):
     """Root configuration model."""
     working_hours: TimeWindowConfig = Field(default_factory=TimeWindowConfig)
+    vacation: Optional[VacationConfig] = None
     meet: MeetConfig = Field(default_factory=MeetConfig)
     notifications: NotificationConfig = Field(default_factory=NotificationConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
