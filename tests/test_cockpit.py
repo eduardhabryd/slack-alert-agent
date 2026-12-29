@@ -9,7 +9,8 @@ import requests
 from agent import main as agent_main
 from agent.cockpit.client import CockpitClient, RunReport
 from agent.config.overrides import apply_overrides, describe
-from agent.config.schema import AppConfig, VacationConfig
+from agent.config.schema import AppConfig, NotificationConfig, VacationConfig
+from agent.notifier.manager import NotificationManager
 from agent.state.store import StateStore
 from agent.time.window import TimeWindow
 
@@ -66,6 +67,7 @@ class TestClient(unittest.TestCase):
 
         self.assertIsNone(client(""))
         self.assertIsNone(client("http://1.2.3.4"))
+        self.assertIsNone(client("https://[bad"))
         self.assertIsNotNone(client("https://cockpit.test"))
         self.assertIsNotNone(client("http://127.0.0.1:8080"))
 
@@ -97,10 +99,24 @@ class TestClient(unittest.TestCase):
                 }
             ),
             reply({}),
+            reply({}),
         ]
         config, _ = self.client.sync(AppConfig())
         self.assertFalse(config.meet.enabled)
-        self.assertFalse(request.call_args.kwargs["json"]["ok"])
+        self.assertFalse(request.call_args_list[1].kwargs["json"]["ok"])
+        self.assertIn("rejected", request.call_args_list[2].kwargs["json"]["title"])
+        self.assertTrue(self.client.synced)
+
+    @patch("agent.cockpit.client.requests.request")
+    def test_unusable_saved_settings_do_not_count_as_synced(self, request):
+        # 18:00 was saved when the repo default end was later than 17:00.
+        saved = {"WORKING_HOURS_START": "18:00", "VACATION_START": "2027-01-05"}
+        saved["VACATION_END"] = "2027-01-06"
+        request.return_value = reply({"intent_id": None, "saved": saved})
+        config, _ = self.client.sync(AppConfig())
+        self.assertEqual(config, AppConfig())
+        self.assertFalse(self.client.synced)  # so remembered dates are kept
+        self.assertIsNotNone(self.client.problem)
 
     def test_cockpit_failure_never_raises(self):
         for failure in (
@@ -117,6 +133,22 @@ class TestClient(unittest.TestCase):
         ):
             self.client.report(AppConfig(), False, RunReport())
             self.assertFalse(self.client.send_event("x"))
+
+
+class TestNotificationManager(unittest.TestCase):
+    def test_disabled_channel_does_not_hide_a_failure(self):
+        config = NotificationConfig()
+        config.telegram.call.enabled = False
+        config.pushover.enabled = True
+        config.strategy.order = ["telegram_call", "pushover"]
+        for stop_after_success in (True, False):
+            config.strategy.stop_after_success = stop_after_success
+            manager = NotificationManager(config)
+            for delivered in (True, False):
+                with patch.object(
+                    manager.notifiers["pushover"], "notify", return_value=delivered
+                ):
+                    self.assertEqual(manager.notify("x"), delivered)
 
 
 class TestVacation(unittest.TestCase):
@@ -172,7 +204,7 @@ class TestMain(unittest.TestCase):
         self.assertEqual(report.message, "on vacation until 2027-01-06")
 
     def run_main(self, paused, in_hours=True):
-        cockpit = MagicMock()
+        cockpit = MagicMock(problem=None)
         cockpit.sync.return_value = (AppConfig(), paused)
         with patch.object(agent_main, "load_config", return_value=AppConfig()), (
             patch.object(agent_main.CockpitClient, "from_env", return_value=cockpit)

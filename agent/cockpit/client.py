@@ -34,7 +34,9 @@ class CockpitClient:
     def __init__(self, url: str, token: str, worker_id: str = "slack-alert-agent"):
         self.url = url.rstrip("/")
         self.worker_id = worker_id
+        # True once remote settings were fetched and applied in this run.
         self.synced = False
+        self.problem: Optional[str] = None
         self.headers = {"Authorization": f"Bearer {token}"}
 
     @classmethod
@@ -44,7 +46,11 @@ class CockpitClient:
         token = os.getenv("COCKPIT_API_TOKEN", "").strip()
         if not url or not token:
             return None
-        parsed = urlparse(url)
+        try:
+            parsed = urlparse(url)
+        except ValueError:
+            logger.error("COCKPIT_URL is not a valid URL; cockpit is disabled.")
+            return None
         if parsed.scheme != "https" and parsed.hostname not in (
             "localhost",
             "127.0.0.1",
@@ -75,11 +81,12 @@ class CockpitClient:
         try:
             remote = self._call("GET", f"/workers/{self.worker_id}/desired-config")
             saved = remote.get("saved") or {}
-            self.synced = True
             try:
                 result = apply_overrides(config, saved)
+                self.synced = True
             except ValueError as e:
                 logger.error(f"Saved cockpit settings ignored: {e}")
+                self.problem = "Saved settings no longer fit the repo defaults"
 
             intent_id = remote.get("intent_id")
             if intent_id is None:
@@ -87,6 +94,7 @@ class CockpitClient:
             ok, message = True, "applied"
             try:
                 result = apply_overrides(config, {**saved, **remote["desired"]})
+                self.synced, self.problem = True, None
             except ValueError as e:
                 ok, message = False, f"rejected: {e}"
             logger.info(f"Cockpit change #{intent_id}: {message}")
@@ -101,6 +109,9 @@ class CockpitClient:
                     "applied": remote["desired"] if ok else {},
                 },
             )
+            if not ok:
+                # The cockpit UI shows events, not the result of a change.
+                self.send_event(f"Settings change {message}")
         except Exception as e:
             logger.warning(f"Cockpit sync failed ({type(e).__name__}); continuing.")
         return result

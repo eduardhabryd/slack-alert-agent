@@ -72,6 +72,8 @@ def main():
         _remember_vacation(cockpit, config)
 
     report = RunReport()
+    if cockpit and cockpit.problem:
+        report.problems.append(cockpit.problem)
     try:
         if paused:
             logger.info("Paused from the cockpit. Exiting.")
