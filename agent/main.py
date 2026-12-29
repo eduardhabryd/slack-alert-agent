@@ -12,12 +12,14 @@ from agent.time.window import TimeWindow
 from agent.mail.gmail_client import GmailAuthError, GmailClient
 from agent.mail.filters import MeetFilter
 from agent.notifier.manager import NotificationManager
+from agent.notifier.pushover import PushoverNotifier
 from agent.state.store import StateStore
 from agent.logs.setup import setup_logging
 from agent.slack.client import SlackSessionClient
 
 logger = logging.getLogger(__name__)
 
+TEST_ALERT_MESSAGE = "Test from automation-cockpit: alerts reach this phone."
 GMAIL_AUTH_OPS_KEY = "gmail_auth"
 GMAIL_AUTH_OPS_MESSAGE = (
     "CRITICAL: Gmail OAuth refresh token expired/revoked. "
@@ -70,6 +72,8 @@ def main():
     if cockpit:
         config, paused = cockpit.sync(config)
         _remember_vacation(cockpit, config)
+        if cockpit.ping_id is not None:
+            _send_test_alert(cockpit, config)
 
     report = RunReport()
     if cockpit and cockpit.problem:
@@ -100,6 +104,27 @@ def _remember_vacation(cockpit: CockpitClient, config: AppConfig) -> None:
             config.vacation = VacationConfig(**state.vacation)
     except Exception as e:
         logger.warning(f"Could not restore vacation dates ({type(e).__name__}).")
+
+
+def _send_test_alert(cockpit: CockpitClient, config: AppConfig) -> None:
+    """Send the test alert asked for in the cockpit, even off hours or paused."""
+    try:
+        pushover = PushoverNotifier(config.notifications.pushover)
+        state = StateStore()
+        key = f"ping:{cockpit.ping_id}"
+        if not pushover.config.enabled:
+            ok, message = False, "Pushover is turned off in config.yaml"
+        elif not state.should_send_ops_alert(key):
+            ok, message = True, "sent"  # sent before, but the report got lost
+        else:
+            # High, not emergency: a test should ring once, not until confirmed.
+            ok = pushover.notify(TEST_ALERT_MESSAGE, priority=1)
+            message = "sent" if ok else "Pushover did not accept the message"
+            if ok:
+                state.mark_ops_alert_sent(key)
+        cockpit.finish_ping(ok, message)
+    except Exception as e:
+        logger.warning(f"Test alert failed ({type(e).__name__}).")
 
 
 def _send_problem_events(cockpit: CockpitClient, report: RunReport) -> None:

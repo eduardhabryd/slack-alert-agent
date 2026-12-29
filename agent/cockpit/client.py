@@ -37,6 +37,8 @@ class CockpitClient:
         # True once remote settings were fetched and applied in this run.
         self.synced = False
         self.problem: Optional[str] = None
+        # Id of a test alert requested in the cockpit, if any.
+        self.ping_id: Optional[int] = None
         self.headers = {"Authorization": f"Bearer {token}"}
 
     @classmethod
@@ -80,6 +82,7 @@ class CockpitClient:
         result = (config, False)
         try:
             remote = self._call("GET", f"/workers/{self.worker_id}/desired-config")
+            self.ping_id = remote.get("ping_id")
             saved = remote.get("saved") or {}
             try:
                 result = apply_overrides(config, saved)
@@ -142,6 +145,22 @@ class CockpitClient:
             )
         except Exception as e:
             logger.warning(f"Cockpit heartbeat failed ({type(e).__name__}).")
+
+    def finish_ping(self, ok: bool, message: str) -> None:
+        """Tell the cockpit how the requested test alert went."""
+        try:
+            self._call(
+                "POST",
+                "/ping-result",
+                {
+                    "ping_id": self.ping_id,
+                    "worker_id": self.worker_id,
+                    "ok": ok,
+                    "message": message,
+                },
+            )
+        except Exception as e:
+            logger.warning(f"Cockpit ping result failed ({type(e).__name__}).")
 
     def send_event(self, title: str) -> bool:
         """Add an entry to the cockpit log. Returns True on success."""
